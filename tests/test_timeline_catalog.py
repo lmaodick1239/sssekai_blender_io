@@ -280,6 +280,36 @@ def test_recognized_candidate_keeps_typed_parent_diagnostics():
         raise AssertionError("recognized unreadable candidate did not raise")
 
 
+def test_catalog_discovers_anim_group_motion_and_face_tracks():
+    catalog = _load_catalog_functions()
+    assets_file = object()
+    anim_parent = Reader(Group("Anim"), 99, assets_file)
+    motion_clip = Clip(
+        "motion_0630_01",
+        Reader(Playable(Reader(Animation("motion_0630_01"), 1001, assets_file)), 2001, assets_file),
+    )
+    face_clip = Clip(
+        "face_0630_01",
+        Reader(Playable(Reader(Animation("face_0630_01"), 1002, assets_file)), 2002, assets_file),
+    )
+
+    tracks = catalog["catalog_timeline_tracks"](
+        [
+            Reader(Track("Character0", anim_parent, [motion_clip]), 10, assets_file),
+            Reader(Track("Character0", anim_parent, [face_clip]), 20, assets_file),
+        ]
+    )
+
+    assert [(track.kind, track.name) for track in tracks] == [
+        ("MOTION", "Character0"),
+        ("FACE", "Character0"),
+    ]
+    assert [entry[1] for entry in catalog["timeline_track_enum"](tracks)] == [
+        "Anim / Character0 / motion_0630_01 / 1 clips",
+        "Anim / Character0 / face_0630_01 / 1 clips",
+    ]
+
+
 if __name__ == "__main__":
     for name, value in sorted(globals().items()):
         if name.startswith("test_"):

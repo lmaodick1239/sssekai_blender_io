@@ -14,6 +14,8 @@ TimelineTrackKind = Literal["MOTION", "FACE"]
 
 _MOTION_GROUP_NAME = "Motion Group"
 _FACE_GROUP_NAME = "Face  Group"
+_MIXED_ANIM_GROUP_NAME = "Anim"
+_MIXED_ANIM_PARENTS = frozenset({"", "CharacterAnim", "timeline"})
 _TRANSITION_FIELDS = (
     "m_EaseInDuration",
     "m_EaseOutDuration",
@@ -196,8 +198,10 @@ def _metadata(value: Any, fields: tuple[str, ...]) -> Mapping[str, Any]:
     )
 
 
-def resolve_timeline_clip(clip: Any, source_order: int) -> TimelineClipSpec:
-    """Resolve one Timeline clip through its playable asset to an AnimationClip reader."""
+def _resolve_timeline_clip_with_animation(
+    clip: Any, source_order: int
+) -> tuple[TimelineClipSpec, Any]:
+    """Resolve one Timeline clip and return both its spec and loaded AnimationClip."""
 
     display_name = _clip_display_name(clip)
     asset_reader = getattr(clip, "m_Asset", None)
@@ -220,7 +224,7 @@ def resolve_timeline_clip(clip: Any, source_order: int) -> TimelineClipSpec:
         clip_source_id=asset_source_id,
     )
     animation_reader = getattr(playable, "m_Clip", None)
-    _read_reference(
+    animation_clip = _read_reference(
         animation_reader,
         label="animation clip",
         clip_display_name=display_name,
@@ -251,6 +255,13 @@ def resolve_timeline_clip(clip: Any, source_order: int) -> TimelineClipSpec:
         spec.clip_in_seconds,
         spec.time_scale,
     )
+    return spec, animation_clip
+
+
+def resolve_timeline_clip(clip: Any, source_order: int) -> TimelineClipSpec:
+    """Resolve one Timeline clip through its playable asset to an AnimationClip reader."""
+
+    spec, _ = _resolve_timeline_clip_with_animation(clip, source_order)
     return spec
 
 
@@ -409,10 +420,52 @@ def _track_kind(parent_name: str) -> TimelineTrackKind | None:
     return None
 
 
+def _is_mixed_anim_group(parent: Any, parent_name: str) -> bool:
+    if parent_name != _MIXED_ANIM_GROUP_NAME:
+        return False
+    grandparent_reader = getattr(parent, "m_Parent", None)
+    if grandparent_reader is None or not callable(
+        getattr(grandparent_reader, "read", None)
+    ):
+        return True
+    if getattr(grandparent_reader, "path_id", 1) == 0:
+        return True
+    try:
+        grandparent = grandparent_reader.read()
+    except Exception:
+        return False
+    if grandparent is None:
+        return True
+    return getattr(grandparent, "m_Name", "") in _MIXED_ANIM_PARENTS
+
+
+def _clip_name_kind(name: str) -> TimelineTrackKind | None:
+    lowered = name.strip().lower()
+    if lowered == "face" or lowered.startswith(("face_", "face-")):
+        return "FACE"
+    if lowered == "motion" or lowered.startswith(("motion_", "motion-")):
+        return "MOTION"
+    return None
+
+
+def _infer_track_kind_from_clips(
+    resolved_clips: Iterable[tuple[TimelineClipSpec, Any]],
+) -> TimelineTrackKind | None:
+    kinds: set[TimelineTrackKind] = set()
+    for spec, animation_clip in resolved_clips:
+        anim_name = getattr(animation_clip, "m_Name", "")
+        kind = _clip_name_kind(anim_name) or _clip_name_kind(spec.display_name)
+        if kind is not None:
+            kinds.add(kind)
+    if len(kinds) == 1:
+        return next(iter(kinds))
+    return None
+
+
 def discover_timeline_tracks(
     objects: Iterable[Any], *, tolerate_unresolved_clips: bool = False
 ) -> list[TimelineTrackRef]:
-    """Discover direct Timeline children below the recognized Motion and Face groups."""
+    """Discover direct Timeline children below recognized Motion, Face, and CharacterAnim/Anim groups."""
 
     objects = tuple(objects)
     logger.debug(
@@ -466,9 +519,10 @@ def discover_timeline_tracks(
             )
         parent_name = getattr(parent, "m_Name", "")
         kind = _track_kind(parent_name)
-        if kind is None:
+        is_mixed_anim = kind is None and _is_mixed_anim_group(parent, parent_name)
+        if kind is None and not is_mixed_anim:
             logger.debug(
-                "Timeline discovery ignored track outside Motion/Face group: track=%r parent=%r source_id=%r",
+                "Timeline discovery ignored track outside Motion/Face/Anim group: track=%r parent=%r source_id=%r",
                 track_name,
                 parent_name,
                 track_source_id,
@@ -478,16 +532,18 @@ def discover_timeline_tracks(
             "Timeline track candidate: track=%r parent=%r kind=%s source_id=%r clip_count=%d",
             track_name,
             parent_name,
-            kind,
+            kind or "INFERRED",
             track_source_id,
             len(getattr(track, "m_Clips", ()) or ()),
         )
-        resolved_clips = []
+        resolved_pairs: list[tuple[TimelineClipSpec, Any]] = []
         diagnostics = []
         for source_order, clip in enumerate(getattr(track, "m_Clips", ()) or ()):
             try:
-                resolved_clip = resolve_timeline_clip(clip, source_order)
-                resolved_clips.append(resolved_clip)
+                resolved_clip, animation_clip = _resolve_timeline_clip_with_animation(
+                    clip, source_order
+                )
+                resolved_pairs.append((resolved_clip, animation_clip))
                 logger.debug(
                     "Timeline clip retained: track=%r clip=%r source_order=%d animation_source_id=%r",
                     track_name,
@@ -515,6 +571,17 @@ def discover_timeline_tracks(
                     clip_display_name=error.clip_display_name,
                     source_order=error.source_order,
                 ) from error
+        if kind is None:
+            kind = _infer_track_kind_from_clips(resolved_pairs)
+            if kind is None:
+                logger.debug(
+                    "Timeline discovery ignored Anim track without unambiguous motion/face clips: track=%r parent=%r source_id=%r",
+                    track_name,
+                    parent_name,
+                    track_source_id,
+                )
+                continue
+        resolved_clips = [spec for spec, _ in resolved_pairs]
         track_ref = TimelineTrackRef(
             source_id=track_source_id,
             parent_name=parent_name,

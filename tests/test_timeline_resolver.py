@@ -50,8 +50,10 @@ class FailingReader:
 
 
 class Group:
-    def __init__(self, name):
+    def __init__(self, name, parent_reader=None):
         self.m_Name = name
+        if parent_reader is not None:
+            self.m_Parent = parent_reader
 
 
 class AnimationClip:
@@ -347,6 +349,65 @@ def test_unrecognized_groups_remain_ignored_even_with_broken_clips():
     assert discover_timeline_tracks(
         [make_track("ignored track", "Other Group", 667, [broken_clip])]
     ) == []
+
+
+def test_discovery_classifies_character_anim_group_tracks_from_clips():
+    character_anim = Reader(Group("CharacterAnim"), 900)
+    anim_group = Reader(Group("Anim", character_anim), 901)
+    stage_group = Reader(Group("Stage"), 902)
+    stage_anim_group = Reader(Group("Anim", stage_group), 903)
+
+    motion_clip, motion_reader, _ = make_clip("motion_0630_01", 10)
+    add_motion_clip, _, _ = make_clip("motion_add_0630_01_inc", 20)
+    face_clip, face_reader, _ = make_clip("Clip 0", 30, animation_name="face_0630_01")
+    non_char_clip, _, _ = make_clip("animation_0630_01", 40)
+    mixed_motion, _, _ = make_clip("motion_0630_02", 50)
+    mixed_face, _, _ = make_clip("face_0630_02", 60)
+    stage_motion, _, _ = make_clip("motion_stage", 70)
+
+    tracks = discover_timeline_tracks(
+        [
+            Reader(Track("Character0", anim_group, [motion_clip]), 1),
+            Reader(Track("Character0", anim_group, [face_clip]), 2),
+            Reader(Track("Character5_insert", anim_group, [add_motion_clip]), 3),
+            Reader(Track("EmptyAnim", anim_group, []), 4),
+            Reader(Track("StageClip", anim_group, [non_char_clip]), 5),
+            Reader(Track("MixedClip", anim_group, [mixed_motion, mixed_face]), 6),
+            Reader(Track("StageMotion", stage_anim_group, [stage_motion]), 7),
+        ]
+    )
+
+    assert [(track.parent_name, track.name, track.kind) for track in tracks] == [
+        ("Anim", "Character0", "MOTION"),
+        ("Anim", "Character0", "FACE"),
+        ("Anim", "Character5_insert", "MOTION"),
+    ]
+    assert motion_reader.read_count == 1
+    assert face_reader.read_count == 1
+
+
+def test_catalog_retains_resolvable_anim_clips_when_sibling_is_unresolved():
+    character_anim = Reader(Group("CharacterAnim"), 910)
+    anim_group = Reader(Group("Anim", character_anim), 911)
+    valid_face, _, _ = make_clip("face_0630_01_insA", 10)
+    broken = TimelineClip(
+        "missing face",
+        Reader(PlayableAsset(Reader(None, 333)), 222),
+        m_Start=1.0,
+        m_Duration=1.0,
+        m_ClipIn=0.0,
+        m_TimeScale=1.0,
+    )
+
+    tracks = catalog_timeline_tracks(
+        [Reader(Track("Character5_insert", anim_group, [valid_face, broken]), 100)]
+    )
+
+    assert len(tracks) == 1
+    assert tracks[0].parent_name == "Anim"
+    assert tracks[0].kind == "FACE"
+    assert [clip.display_name for clip in tracks[0].clips] == ["face_0630_01_insA"]
+    assert len(tracks[0].diagnostics) == 1
 
 
 def test_resolver_source_has_no_mvdata_dependency_or_file_access():
