@@ -134,6 +134,15 @@ def enumerate_timeline_tracks(context):
     return sssekai_global.timeline_track_enum or [EMPTY_OPT]
 
 
+def enumerate_timeline_tracks_by_kind(context, kind):
+    enumerate_timeline_tracks(context)
+    if kind == "MOTION":
+        return sssekai_global.timeline_motion_track_enum or [EMPTY_OPT]
+    if kind == "FACE":
+        return sssekai_global.timeline_face_track_enum or [EMPTY_OPT]
+    return [EMPTY_OPT]
+
+
 def timeline_track_by_id(track_id):
     return next(
         (track for track in sssekai_global.timeline_tracks if track.source_id == track_id),
@@ -189,6 +198,8 @@ def update_environment(path: str, aux_path: str):
         sssekai_global.timeline_track_enum = timeline_track_enum(
             sssekai_global.timeline_tracks
         )
+        sssekai_global.timeline_motion_track_enum = timeline_track_enum(motion_tracks)
+        sssekai_global.timeline_face_track_enum = timeline_track_enum(face_tracks)
 
         # Heur for AnimationClips - AnimatorController helps to classify the AnimationClips into groups
         animator_controller = dict() # [(id(reader.assets_file), clip.m_PathID)
@@ -243,6 +254,8 @@ def update_environment(path: str, aux_path: str):
         sssekai_global.container_enum.clear()
         sssekai_global.timeline_tracks.clear()
         sssekai_global.timeline_track_enum.clear()
+        sssekai_global.timeline_motion_track_enum.clear()
+        sssekai_global.timeline_face_track_enum.clear()
 
 
 def enumerate_containers(obj: bpy.types.Object, context: bpy.types.Context):
@@ -275,23 +288,13 @@ register_serachable_enum(
     "sssekai_selected_motion_track",
     name=T("Motion Track"),
     description=T("Selected Timeline motion track"),
-    items=lambda obj, context: [
-        entry
-        for entry in enumerate_timeline_tracks(context)
-        if timeline_track_by_id(entry[0]) is not None
-        and timeline_track_by_id(entry[0]).kind == "MOTION"
-    ] or [EMPTY_OPT],
+    items=lambda obj, context: enumerate_timeline_tracks_by_kind(context, "MOTION"),
 )
 register_serachable_enum(
     "sssekai_selected_face_track",
     name=T("Face Track"),
     description=T("Selected Timeline face track"),
-    items=lambda obj, context: [
-        entry
-        for entry in enumerate_timeline_tracks(context)
-        if timeline_track_by_id(entry[0]) is not None
-        and timeline_track_by_id(entry[0]).kind == "FACE"
-    ] or [EMPTY_OPT],
+    items=lambda obj, context: enumerate_timeline_tracks_by_kind(context, "FACE"),
 )
 register_serachable_enum(
     "sssekai_selected_hierarchy_container",

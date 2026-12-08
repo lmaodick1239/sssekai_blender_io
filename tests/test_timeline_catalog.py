@@ -86,6 +86,7 @@ def _load_catalog_functions():
         "timeline_track_enum",
         "catalog_timeline_tracks",
         "enumerate_timeline_tracks",
+        "enumerate_timeline_tracks_by_kind",
         "timeline_track_by_id",
     }
     namespace = {
@@ -93,7 +94,12 @@ def _load_catalog_functions():
         "TimelineTrackRef": TIMELINE.TimelineTrackRef,
         "resolve_timeline_tracks": TIMELINE.catalog_timeline_tracks,
         "EMPTY_OPT": ("<empty>", "Not Available", "", "ERROR", 0),
-        "sssekai_global": SimpleNamespace(timeline_tracks=[], timeline_track_enum=[]),
+        "sssekai_global": SimpleNamespace(
+            timeline_tracks=[],
+            timeline_track_enum=[],
+            timeline_motion_track_enum=[],
+            timeline_face_track_enum=[],
+        ),
     }
     for node in tree.body:
         if isinstance(node, ast.FunctionDef) and node.name in names:
@@ -307,6 +313,39 @@ def test_catalog_discovers_anim_group_motion_and_face_tracks():
     assert [entry[1] for entry in catalog["timeline_track_enum"](tracks)] == [
         "Anim / Character0 / motion_0630_01 / 1 clips",
         "Anim / Character0 / face_0630_01 / 1 clips",
+    ]
+
+
+def test_kind_specific_timeline_enums_start_at_index_zero():
+    catalog = _load_catalog_functions()
+    assets_file = object()
+    tracks = catalog["catalog_timeline_tracks"](
+        [
+            make_track("Character0", "Motion Group", 10, assets_file, 1),
+            make_track("Character1", "Motion Group", 11, assets_file, 1),
+            make_track("Character0_face", "Face  Group", 20, assets_file, 1),
+            make_track("Character1_face", "Face  Group", 21, assets_file, 1),
+        ]
+    )
+    motion_tracks = [track for track in tracks if track.kind == "MOTION"]
+    face_tracks = [track for track in tracks if track.kind == "FACE"]
+    catalog["sssekai_global"].timeline_tracks = tracks
+    catalog["sssekai_global"].timeline_track_enum = catalog["timeline_track_enum"](tracks)
+    catalog["sssekai_global"].timeline_motion_track_enum = catalog["timeline_track_enum"](
+        motion_tracks
+    )
+    catalog["sssekai_global"].timeline_face_track_enum = catalog["timeline_track_enum"](
+        face_tracks
+    )
+
+    motion_enum = catalog["enumerate_timeline_tracks_by_kind"](None, "MOTION")
+    face_enum = catalog["enumerate_timeline_tracks_by_kind"](None, "FACE")
+
+    assert [entry[4] for entry in motion_enum] == [0, 1]
+    assert [entry[4] for entry in face_enum] == [0, 1]
+    assert [entry[0] for entry in face_enum] == [
+        f"{id(assets_file)}:20",
+        f"{id(assets_file)}:21",
     ]
 
 
